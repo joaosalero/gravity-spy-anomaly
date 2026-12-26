@@ -1,0 +1,63 @@
+experiment:
+  name: "multiview_resnet50_full_hdf5"
+  task: "supervised"
+  seed: 1337
+
+paths:
+  data_dir: "artifacts/data"
+  artifact_dir: "artifacts"
+  reports_dir: "reports"
+
+data:
+  source: "hdf5"
+  zenodo_record_id: 1486046
+  views: ["url1", "url2", "url3", "url4"]
+  image_size: [160, 192]
+  in_channels: 4
+  crop_box: [0.1275, 0.1033, 0.84, 0.8967]
+  max_samples_per_class: null
+  min_samples_per_class: 10
+  val_ratio: 0.15
+  test_ratio: 0.15
+  min_time_gap_sec: 2.0
+  batch_size: 32
+  num_workers: 4
+  pin_memory: true
+  augment:
+    enabled: true
+    time_shift_max_frac: 0.05
+    gain_jitter: 0.10
+    noise_std: 0.02
+    freq_mask_width: 6
+    time_mask_width: 8
+
+model:
+  architecture: "multiview_gated"
+  backbone: "resnet50"
+  pretrained: true
+  dropout: 0.25
+  attn_dim: 128
+  focal_gamma: 1.0
+  label_smoothing: 0.05
+  aux_view_weight: 0.25
+  use_class_weights: true
+
+train:
+  epochs: 20
+  lr: 0.0002
+  weight_decay: 0.01
+  amp_dtype: "bfloat16"
+  grad_clip_norm: 1.0
+  ema_decay: 0.995
+  early_stopping_patience: 7
+  snapshot_interval: 1
+  snapshot_max_samples: 512
+
+render:
+  width: 1080
+  height: 1920
+  fps: 60
+  seconds_per_epoch: 0.6
+  codec: "h264_nvenc"
+  fallback_codec: "libx264"
+  bitrate: "8M"

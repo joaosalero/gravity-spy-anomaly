@@ -21,14 +21,18 @@ class FocalLoss(nn.Module):
         gamma: float = 2.0,
         alpha: torch.Tensor | None = None,
         reduction: str = "mean",
+        label_smoothing: float = 0.0,
     ) -> None:
         super().__init__()
         if gamma < 0.0:
             raise ValueError(f"gamma must be >= 0, got {gamma}.")
         if reduction not in {"mean", "sum", "none"}:
             raise ValueError(f"Unsupported reduction '{reduction}'.")
+        if not (0.0 <= label_smoothing < 1.0):
+            raise ValueError(f"label_smoothing must be in [0, 1), got {label_smoothing}.")
         self.gamma = float(gamma)
         self.reduction = reduction
+        self.label_smoothing = float(label_smoothing)
         if alpha is not None:
             self.register_buffer("alpha", alpha.float())
         else:
@@ -43,6 +47,9 @@ class FocalLoss(nn.Module):
         pt = probs.gather(1, targets_long).squeeze(1)
 
         loss = -((1.0 - pt).clamp(min=0.0) ** self.gamma) * log_pt
+        if self.label_smoothing > 0.0:
+            smooth_loss = -log_probs.mean(dim=-1)
+            loss = (1.0 - self.label_smoothing) * loss + self.label_smoothing * smooth_loss
         if self.alpha is not None:
             at = self.alpha.to(logits.device).gather(0, targets.long())
             loss = loss * at
@@ -94,6 +101,106 @@ class GlitchClassifier(nn.Module):
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         feats = self.forward_features(x)
         return self.head(self.dropout(feats))
+
+
+@dataclass
+class MultiViewOutput:
+    """Structured forward output of :class:`MultiViewGatedGlitchNet`."""
+
+    logits: torch.Tensor
+    fused_features: torch.Tensor
+    attn_weights: torch.Tensor
+    view_logits: torch.Tensor
+
+
+class MultiViewGatedGlitchNet(nn.Module):
+    """4-view multi-timescale glitch classifier with Gated Attention Fusion.
+
+    Shared 1-channel backbone encodes each Omega-scan duration window
+    (``0.5s, 1.0s, 2.0s, 4.0s``) independently, then learns dynamic per-event
+    gated attention weights (Ilse et al. 2018 / Wu et al. CQG 2025) to fuse the
+    representations. An auxiliary per-view classification head enables both
+    stronger multi-scale gradients and novel cross-timescale JSD OOD detection.
+    """
+
+    SUPPORTED_BACKBONES: frozenset[str] = frozenset(
+        {"convnext_tiny", "resnet50", "efficientnet_b0"}
+    )
+
+    def __init__(
+        self,
+        backbone: str,
+        num_classes: int,
+        num_views: int = 4,
+        pretrained: bool = True,
+        dropout: float = 0.2,
+        attn_dim: int = 128,
+    ) -> None:
+        super().__init__()
+        if backbone not in self.SUPPORTED_BACKBONES:
+            raise ValueError(
+                f"Unsupported backbone '{backbone}'. "
+                f"Choose from {sorted(self.SUPPORTED_BACKBONES)}."
+            )
+        if num_classes < 2:
+            raise ValueError(f"num_classes must be >= 2, got {num_classes}.")
+        if num_views < 1:
+            raise ValueError(f"num_views must be >= 1, got {num_views}.")
+
+        self.backbone_name = backbone
+        self.num_views = int(num_views)
+        self.num_classes = int(num_classes)
+        self.encoder = timm.create_model(
+            backbone,
+            pretrained=pretrained,
+            in_chans=1,
+            num_classes=0,
+        )
+        feat_dim = int(self.encoder.num_features)
+        self.feature_dim = feat_dim
+
+        # Gated attention branch: tanh(V h) * sigmoid(U h) -> scalar gate per view.
+        self.attn_v = nn.Sequential(nn.Linear(feat_dim, attn_dim), nn.Tanh())
+        self.attn_u = nn.Sequential(nn.Linear(feat_dim, attn_dim), nn.Sigmoid())
+        self.attn_w = nn.Linear(attn_dim, 1)
+
+        self.dropout = nn.Dropout(p=float(dropout))
+        self.head = nn.Linear(feat_dim, num_classes)
+        self.view_head = nn.Linear(feat_dim, num_classes)
+
+    def _encode_views(self, x: torch.Tensor) -> torch.Tensor:
+        """Encode ``(B, V, H, W)`` into ``(B, V, D)`` using shared backbone."""
+        if x.ndim != 4:
+            raise ValueError(f"Expected 4D tensor (B, V, H, W), got shape {tuple(x.shape)}.")
+        bsz, n_views, height, width = x.shape
+        x_norm = (x - 0.25) / 0.25
+        flat = x_norm.reshape(bsz * n_views, 1, height, width)
+        feats = self.encoder(flat)
+        return feats.reshape(bsz, n_views, -1)
+
+    def forward(self, x: torch.Tensor) -> MultiViewOutput:
+        h_views = self._encode_views(x)
+        gates = self.attn_w(self.attn_v(h_views) * self.attn_u(h_views)).squeeze(-1)
+        attn_weights = F.softmax(gates, dim=-1)
+        fused = torch.sum(attn_weights.unsqueeze(-1) * h_views, dim=1)
+
+        logits = self.head(self.dropout(fused))
+        view_logits = self.view_head(self.dropout(h_views))
+        return MultiViewOutput(
+            logits=logits,
+            fused_features=fused,
+            attn_weights=attn_weights,
+            view_logits=view_logits,
+        )
+
+    def forward_features(self, x: torch.Tensor) -> torch.Tensor:
+        return self.forward(x).fused_features
+
+    def forward_with_react(self, x: torch.Tensor, clip_val: float) -> torch.Tensor:
+        """Return fused logits after ReAct activation clipping (Sun et al. 2021)."""
+        fused = self.forward_features(x)
+        clipped = torch.clamp(fused, max=float(clip_val))
+        return self.head(clipped)
 
 
 class TemperatureScaler(nn.Module):

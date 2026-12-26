@@ -161,8 +161,16 @@ def render_telemetry_video(
     )
 
     ax_umap = fig.add_subplot(gs[0])
-    gs_mid = gs[1].subgridspec(2, 1, height_ratios=[1.5, 0.9], hspace=0.28)
-    ax_spec = fig.add_subplot(gs_mid[0])
+    gs_mid = gs[1].subgridspec(2, 1, height_ratios=[1.55, 0.85], hspace=0.28)
+    first_img = snaps[0]["sample_image"]
+    is_quad_view = first_img.ndim == 3 and first_img.shape[0] == 4
+    if is_quad_view:
+        gs_spec = gs_mid[0].subgridspec(2, 2, wspace=0.06, hspace=0.20)
+        ax_spec_list = [fig.add_subplot(gs_spec[r, c]) for r in range(2) for c in range(2)]
+        ax_spec = ax_spec_list[0]
+    else:
+        ax_spec = fig.add_subplot(gs_mid[0])
+        ax_spec_list = [ax_spec]
     ax_bars = fig.add_subplot(gs_mid[1])
     ax_curve = fig.add_subplot(gs[2])
 
@@ -223,8 +231,7 @@ def render_telemetry_video(
             targets = curr["targets"]
             scores = curr["anomaly_scores"]
             img = curr["sample_image"]
-            if img.ndim == 3:
-                img = img[0]
+            sample_attn = curr.get("sample_attn_weights")
 
             max_score = float(np.max(scores)) if len(scores) else 0.0
             is_anom = max_score > (0.65 if task == "supervised" else 2.5)
@@ -245,7 +252,7 @@ def render_telemetry_video(
                 pts = (1.0 - alpha) * pts_a + alpha * pts_b
 
                 # Clear axes & redraw 3-band telemetry dashboard.
-                for ax in (ax_umap, ax_spec, ax_bars, ax_curve):
+                for ax in (ax_umap, *ax_spec_list, ax_bars, ax_curve):
                     ax.clear()
                     ax.set_facecolor(PANEL_COLOR)
                     for spine in ax.spines.values():
@@ -297,26 +304,71 @@ def render_telemetry_video(
                 ax_umap.tick_params(colors=MUTED_COLOR, labelsize=9)
                 ax_umap.grid(True, color=GRID_COLOR, linestyle="--", linewidth=0.6, alpha=0.6)
 
-                # Center band (upper): Omega-scan spectrogram.
-                ax_spec.imshow(img, aspect="auto", origin="lower", cmap="inferno", vmin=0.0, vmax=1.0)
-                ax_spec.set_title("ESPECTROGRAMA OMEGA-SCAN", color=TEXT_COLOR, fontsize=13, pad=8)
-                ax_spec.set_xlabel("Tempo (janela normalizada)", color=MUTED_COLOR, fontsize=10)
-                ax_spec.set_ylabel("Freq. (log proxy)", color=MUTED_COLOR, fontsize=10)
-                ax_spec.tick_params(colors=MUTED_COLOR, labelsize=9)
-                if is_anom:
-                    badge_alpha = 0.85 if (f_idx // 10) % 2 == 0 else 0.55
-                    ax_spec.text(
-                        0.98,
-                        0.92,
-                        "ANOMALIA DETECTADA",
-                        transform=ax_spec.transAxes,
-                        ha="right",
-                        va="top",
-                        color="white",
-                        fontsize=12,
-                        fontweight="bold",
-                        bbox={"boxstyle": "round,pad=0.35", "facecolor": ACCENT_RED, "alpha": badge_alpha},
+                # Center band (upper): Omega-scan spectrogram (1-view or 2x2 quad-view).
+                view_labels = ("0.5 s", "1.0 s", "2.0 s", "4.0 s")
+                if is_quad_view and img.ndim == 3 and img.shape[0] == 4:
+                    for vi, sax in enumerate(ax_spec_list):
+                        sax.imshow(
+                            img[vi], aspect="auto", origin="lower", cmap="inferno", vmin=0.0, vmax=1.0
+                        )
+                        w_txt = (
+                            f"  |  attn={float(sample_attn[vi]) * 100:.0f}%"
+                            if sample_attn is not None and len(sample_attn) == 4
+                            else ""
+                        )
+                        sax.set_title(
+                            f"JANELA {view_labels[vi]}{w_txt}",
+                            color=ACCENT_CYAN if vi == 1 else TEXT_COLOR,
+                            fontsize=10.5,
+                            pad=3,
+                        )
+                        sax.set_xticks([])
+                        sax.set_yticks([])
+                    if is_anom:
+                        badge_alpha = 0.88 if (f_idx // 10) % 2 == 0 else 0.55
+                        ax_spec_list[1].text(
+                            0.97,
+                            0.91,
+                            "ANOMALIA / ALTA DÚVIDA",
+                            transform=ax_spec_list[1].transAxes,
+                            ha="right",
+                            va="top",
+                            color="white",
+                            fontsize=9.5,
+                            fontweight="bold",
+                            bbox={
+                                "boxstyle": "round,pad=0.25",
+                                "facecolor": ACCENT_RED,
+                                "alpha": badge_alpha,
+                            },
+                        )
+                else:
+                    single_img = img[0] if img.ndim == 3 else img
+                    ax_spec.imshow(
+                        single_img, aspect="auto", origin="lower", cmap="inferno", vmin=0.0, vmax=1.0
                     )
+                    ax_spec.set_title("ESPECTROGRAMA OMEGA-SCAN", color=TEXT_COLOR, fontsize=13, pad=8)
+                    ax_spec.set_xlabel("Tempo (janela normalizada)", color=MUTED_COLOR, fontsize=10)
+                    ax_spec.set_ylabel("Freq. (log proxy)", color=MUTED_COLOR, fontsize=10)
+                    ax_spec.tick_params(colors=MUTED_COLOR, labelsize=9)
+                    if is_anom:
+                        badge_alpha = 0.85 if (f_idx // 10) % 2 == 0 else 0.55
+                        ax_spec.text(
+                            0.98,
+                            0.92,
+                            "ANOMALIA DETECTADA",
+                            transform=ax_spec.transAxes,
+                            ha="right",
+                            va="top",
+                            color="white",
+                            fontsize=12,
+                            fontweight="bold",
+                            bbox={
+                                "boxstyle": "round,pad=0.35",
+                                "facecolor": ACCENT_RED,
+                                "alpha": badge_alpha,
+                            },
+                        )
 
                 # Center band (lower): class confidence bars.
                 n_bars = min(len(class_names), len(bar_vals), 8)

@@ -139,36 +139,74 @@ def generate_reports(
         )
 
     o3b = res.get("o3b_analysis")
+    ens_m = res.get("ensemble_test_metrics")
+    if isinstance(ens_m, dict):
+        lines.extend(
+            [
+                "### Ensemble Multi-Visão (Teste O1/O2 Held-Out)",
+                "",
+                f"- Membros: `{ens_m.get('members')}`",
+                f"- **Acurácia:** `{_fmt_float(ens_m.get('accuracy'))}` | **F1 Macro:** `{_fmt_float(ens_m.get('f1_macro'))}` | **PR-AUC Macro:** `{_fmt_float(ens_m.get('pr_auc_macro'))}` | **ECE:** `{_fmt_float(ens_m.get('ece'))}`",
+                "",
+            ]
+        )
+
     if isinstance(o3b, dict):
         lines.extend(
             [
-                "## 5. Teste Cego Inter-Campanha: LIGO H1 O3b (`Zenodo 5649212`)",
+                "## 5. Benchmark Cego Inter-Campanha: LIGO H1 O3b (`Zenodo 5649212`)",
                 "",
-                f"- Amostras O3b avaliadas: `{o3b.get('num_evaluated')}` | Alinhamento de luminância HDF5↔PNG: `{o3b.get('align_to_hdf5')}`",
+                f"- Amostras O3b avaliadas: `{o3b.get('num_evaluated')}` | Views: `{o3b.get('views')}` | Alinhamento HDF5↔PNG: `{o3b.get('align_to_hdf5')}`",
                 f"- Clusters HDBSCAN em O3b: `{o3b.get('num_clusters')}` | Silhouette: `{_fmt_float(o3b.get('silhouette_score'))}`",
                 "",
-                "### Controle Positivo: Detecção de Classes Inéditas de O3 (`Fast_Scattering` & `Blip_Low_Frequency` vs. Classes O1/O2)",
+                "### Benchmark OOD Completo (`Fast_Scattering` & `Blip_Low_Frequency` vs. Classes O1/O2)",
                 "",
-                "| Score OOD (não supervisionado / cego) | AUROC | PR-AUC |",
-                "| :--- | :---: | :---: |",
+                "| Método OOD (cego, ajustado apenas em O1/O2) | AUROC (IC 95%) | PR-AUC | FPR@95%TPR | AUROC `Fast_Scattering` | AUROC `Blip_Low_Freq` |",
+                "| :--- | :---: | :---: | :---: | :---: | :---: |",
             ]
         )
+        fast_m = o3b.get("per_class_novelty_fast_scattering", {})
+        blf_m = o3b.get("per_class_novelty_blip_low_freq", {})
         for sname, sm in o3b.get("positive_control_novelty_metrics", {}).items():
-            lines.append(f"| `{sname}` | {_fmt_float(sm.get('auroc'))} | {_fmt_float(sm.get('pr_auc'))} |")
+            ci = sm.get("auroc_ci95")
+            ci_str = f"[{ci[0]:.3f}, {ci[1]:.3f}]" if isinstance(ci, list) and len(ci) == 2 else ""
+            f_auc = _fmt_float((fast_m.get(sname) or {}).get("auroc"))
+            b_auc = _fmt_float((blf_m.get(sname) or {}).get("auroc"))
+            fpr95 = _fmt_float(sm.get("fpr_at_95_tpr"))
+            lines.append(
+                f"| `{sname}` | {_fmt_float(sm.get('auroc'))} {ci_str} | {_fmt_float(sm.get('pr_auc'))} | {fpr95} | {f_auc} | {b_auc} |"
+            )
+
+        attn_o3 = o3b.get("attention_profiles_o3b", {})
+        if attn_o3:
+            lines.extend(
+                [
+                    "",
+                    "### Perfis de Atenção Multi-Escala (Gated Attention: `0.5s | 1.0s | 2.0s | 4.0s`)",
+                    "",
+                    "| Subgrupo O3b | `0.5 s` | `1.0 s` | `2.0 s` | `4.0 s` |",
+                    "| :--- | :---: | :---: | :---: | :---: |",
+                ]
+            )
+            for gname, ws in attn_o3.items():
+                if len(ws) == 4:
+                    lines.append(
+                        f"| `{gname}` | {ws[0]:.3f} | {ws[1]:.3f} | {ws[2]:.3f} | {ws[3]:.3f} |"
+                    )
 
         lines.extend(
             [
                 "",
                 "### Resumo por Subgrupo O3b",
                 "",
-                "| Subgrupo O3b | N | Score Médio | Morfologia (med) | Mahalanobis (med) | Entropia (med) | SNR (med) | `f_peak` (Hz) | `Q` |",
+                "| Subgrupo O3b | N | Score Primário | ViM (med) | Mahalanobis VAE | Entropia (med) | SNR (med) | `f_peak` (Hz) | `Q` |",
                 "| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
             ]
         )
         for gname, gs in o3b.get("group_summary", {}).items():
             lines.append(
-                f"| `{gname}` | {gs.get('count')} | {_fmt_float(gs.get('mean_composite_score'), 2)} | "
-                f"{_fmt_float(gs.get('median_morphology_error'), 3)} | {_fmt_float(gs.get('median_mahalanobis'), 2)} | "
+                f"| `{gname}` | {gs.get('count')} | {_fmt_float(gs.get('mean_primary_score'), 2)} | "
+                f"{_fmt_float(gs.get('median_vim'), 2)} | {_fmt_float(gs.get('median_vae_mahal'), 2)} | "
                 f"{_fmt_float(gs.get('median_entropy'), 3)} | {_fmt_float(gs.get('mean_snr'), 1)} | "
                 f"{_fmt_float(gs.get('mean_peak_freq'), 1)} | {_fmt_float(gs.get('mean_q_value'), 1)} |"
             )
@@ -178,7 +216,7 @@ def generate_reports(
                 "",
                 "### Top Candidatos Anômalos em O3b (para inspeção no Gravity Spy Talk)",
                 "",
-                "| `gravityspy_id` | Grupo O3b | `ml_label` (Catálogo O3b) | Conf. | Score | Morfologia | Mahalanobis | Entropia | `f_peak` (Hz) | Duração (s) |",
+                "| `gravityspy_id` | Grupo O3b | `ml_label` (Catálogo O3b) | Conf. | Score | ViM | Cross-JSD | Entropia | `f_peak` (Hz) | Duração (s) |",
                 "| :--- | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
             ]
         )
@@ -186,7 +224,7 @@ def generate_reports(
             lines.append(
                 f"| `{s['gravityspy_id']}` | `{s['o3_group']}` | `{s['ml_label']}` | "
                 f"{_fmt_float(s.get('ml_confidence'), 2)} | {_fmt_float(s.get('composite_score'), 2)} | "
-                f"{_fmt_float(s.get('morphology_error'), 3)} | {_fmt_float(s.get('mahalanobis'), 2)} | "
+                f"{_fmt_float(s.get('vim'), 2)} | {_fmt_float(s.get('cross_jsd'), 2)} | "
                 f"{_fmt_float(s.get('entropy'), 3)} | {_fmt_float(s.get('peak_frequency'), 1)} | {_fmt_float(s.get('duration'), 3)} |"
             )
         lines.append("")

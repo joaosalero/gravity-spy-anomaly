@@ -996,6 +996,7 @@ def prepare_o3b_probe_loader(
     csv_path = data_dir / "H1_O3b.csv"
     download_file(O3B_H1_CSV_URL, csv_path, expected_md5=None, timeout=300)
 
+    views = list(data_cfg.get("views", ["url2"]))
     usecols = [
         "gravityspy_id",
         "ifo",
@@ -1006,10 +1007,9 @@ def prepare_o3b_probe_loader(
         "q_value",
         "ml_label",
         "ml_confidence",
-        "url2",
-    ]
+    ] + [v for v in views if v not in {"gravityspy_id"}]
     raw = pd.read_csv(csv_path, usecols=usecols)
-    raw = raw.dropna(subset=["gravityspy_id", "ml_label", "ml_confidence", "url2"]).copy()
+    raw = raw.dropna(subset=["gravityspy_id", "ml_label", "ml_confidence"] + views).copy()
     raw["gravityspy_id"] = raw["gravityspy_id"].astype(str)
     raw["ml_label"] = raw["ml_label"].astype(str)
     raw["label"] = raw["ml_label"]
@@ -1063,8 +1063,7 @@ def prepare_o3b_probe_loader(
     probe_df["is_unseen_o3_class"] = ~probe_df["ml_label"].isin(known_set)
 
     o3_cache = data_dir / "o3b_png_cache"
-    views = list(data_cfg.get("views", ["url2"]))
-    probe_df = _cache_subset_images(probe_df, cache_dir=o3_cache, views=views, max_workers=8)
+    probe_df = _cache_subset_images(probe_df, cache_dir=o3_cache, views=views, max_workers=16)
     probe_df["manifest_idx"] = np.arange(len(probe_df), dtype=np.int64)
     probe_df.to_csv(data_dir / "manifest_o3b_probe.csv", index=False)
 

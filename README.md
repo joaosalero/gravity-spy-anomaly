@@ -1,73 +1,77 @@
 # gravity-spy-anomaly
 
-Pipeline completo de pesquisa científica e engenharia de ML para o projeto **Gravity Spy (LIGO / Zooniverse)**, executado localmente em **WSL2/Ubuntu + RTX 4070 Super (12 GB)** sobre o **dataset completo `trainingsetv1d1.h5` (7.966 espectrogramas, 22 classes, 67× de desbalanceamento)** com validação cega inter-campanha em **LIGO Hanford O3b (`Zenodo 5649212`)**, pronto para escala no **Google Colab (L4/A100)** + **Google Drive**.
+Pipeline de pesquisa científica de nível sênior para **classificação multi-escala (4 janelas temporais)** e **descoberta cega de novas classes de *glitches* (OOD)** no **Gravity Spy (LIGO / Zooniverse)** — executado localmente em **WSL2/Ubuntu + RTX 4070 Super (12 GB)** sobre **31.864 espectrogramas *Omega-scan* (`7.966` eventos × `4` durações: `0.5s, 1.0s, 2.0s, 4.0s`)**, com benchmark cego inter-campanha em **LIGO Hanford O3b (`Zenodo 5649212`)** e renderização offline `2×2` em **`1080×1920 @ 60 fps` (`h264_nvenc`)**.
 
-1. **Classificação supervisionada robusta** de *glitches* em espectrogramas *Omega-scan* (`ConvNeXt-Tiny` / `EfficientNet-B0`, `Focal Loss`, `bfloat16` AMP, calibração por *Temperature Scaling*).
-2. **Descoberta não supervisionada de anomalias / OOD** via **β-VAE + erro normalizado por morfologia (`nMSE + erro de gradiente`) + distância de Mahalanobis regularizada (Ledoit-Wolf) + UMAP + HDBSCAN** com ablação contra viés de brilho e teste cego em classes inéditas de O3 (`Fast_Scattering`, `Blip_Low_Frequency`).
-3. **Renderização offline desacoplada** (`1080×1920 @ 60 fps`, layout vertical de 3 faixas de telemetria científica + alinhamento Procrustes) via FFmpeg `h264_nvenc` (com fallback automático para `libx264`).
+## Destaques & Contribuições Científicas Reais
+
+1. **4-View Gated Attention (`ConvNeXt-Tiny` + `ResNet-50` + EMA + TTA físico):**
+   - Teste (`n=1.185`, 22 classes, 67× desbalanceamento, barreira anti-leakage `±2.0 s`/IFO): **`Acurácia = 97.30%` (TTA)**, **`PR-AUC Macro = 0.9687`** (ensemble **`0.9693`**), **`ECE = 0.0072`** (**`0.72%` de erro de calibração** após *Temperature Scaling* `T = 0.637`, redução de `14.8×` vs `0.1065` bruto).
+   - **Silhueta do espaço latente:** saltou de `0.5613` (1-view) para **`0.7655`** (4-view Gated Attention).
+2. **Atenção interpretável descoberta automaticamente em classes inéditas de O3b:**
+   - Sem **nunca** ver O3b no treino, o mecanismo de *Gated Attention* direcionou **`38.6%` da atenção à janela curta (`0.5 s`)** para **`Blip_Low_Frequency`** (transiente impulsivo) e **`30.0%` à janela longa (`4.0 s`)** para **`Fast_Scattering`** (arcos múltiplos em ~1–2 s).
+3. **Métrica OOD original informada pela física — `Cross-Timescale JSD`:**
+   - Divergência de Jensen-Shannon entre as predições das 4 escalas temporais do mesmo *glitch*: atingiu **`AUROC = 0.6759`**, superando `vae_mahalanobis` (`0.5848`) e `vae_raw_mse` (`0.4677`) na detecção cega de classes inéditas de O3b.
+4. **Benchmark completo de 11 scores OOD (O1/O2 → O3b cego, zero *peeking*):**
+   - **`class_mahalanobis`** detectou **`Fast_Scattering`** com **`AUROC = 0.9080`** (`deep_knn = 0.9010`, `vim = 0.8863`).
+   - **`react_energy`** (ReAct p90 + Free Energy) liderou em **`Blip_Low_Frequency`** com **`AUROC = 0.7481`** (vs `0.2923` do MSE bruto!).
+   - **`hybrid_semantic_physics`** (fusão rank-z não supervisionada) liderou no global com **`AUROC = 0.7485` (IC 95% `[0.691, 0.808]`)**, **`+0.281` AUROC acima do MSE bruto do VAE**.
 
 ## Arquitetura do Pipeline
 
 ```mermaid
 flowchart LR
-    A["Zenodo 1486046<br/>trainingsetv1d1.h5 (7.966)"] --> B["src/data.py<br/>Anti-Leakage Split (±2s/IFO)"]
-    B --> C["src/train.py (AMP bfloat16)<br/>ConvNeXt-Tiny + Beta-VAE"]
+    A["Zenodo 1486046<br/>trainingsetv1d1.h5<br/>7.966 x 4 views"] --> B["src/data.py<br/>Anti-Leakage (±2s/IFO)"]
+    B --> C["src/train.py (bfloat16 + EMA)<br/>4-View Gated ConvNeXt + ResNet50 + β-VAE 48D"]
     C --> D["Checkpoints (.pt)<br/>weights_only=True"]
-    C --> E["Snapshots (.npz + history.json)<br/>allow_pickle=False"]
-    O["Zenodo 5649212<br/>H1_O3b.csv (360 probe)"] --> F["src/anomaly.py<br/>nMSE+Grad + Mahalanobis + UMAP/HDBSCAN"]
+    C --> E["Snapshots 4-View (.npz)<br/>allow_pickle=False"]
+    O["Zenodo 5649212<br/>H1_O3b.csv (360 x 4 views)"] --> F["src/anomaly.py + src/ood_methods.py<br/>ViM · C-Mahal · DeepKNN · ReAct · JSD · Hybrid"]
     D --> F
     F --> G["src/research_report.py<br/>RESEARCH_REPORT + DISCOVERY_ALERT"]
-    E --> H["src/render.py (Offline)<br/>1080x1920 @ 60fps h264_nvenc"]
+    E --> H["src/render.py (Offline)<br/>2x2 Quad-View 1080x1920 @ 60fps NVENC"]
     F -.-> H
 ```
 
-## Resultados Experimentais em Escala Total (RTX 4070 Super, `bfloat16`)
+## Comparação com a Literatura Publicada (22 classes, Gravity Spy)
 
-**Dataset de Treino/Avaliação:** Gravity Spy v1.1 HDF5 completo (`Zenodo 1486046`, **`3.05 GB`**, MD5 verificado), **`7.966` espectrogramas** em **22 classes** (desbalanceamento real de `67×`: `Blip=1821` até `Paired_Doves=27`).
-- **Layout real HDF5 verificado:** CHW `(1, 140, 170)`, luminância `[0.083, 0.869]`, alinhada aos PNGs Panoptes `[0.118, 0.784]` (correlação direta `0.67–0.84`, sem *flip*).
-- **Cache em RAM (`uint8`):** `~3.040 img/s` (preload completo em `~2,6 s`).
-- **Anti-leakage temporal verificado:** `min_cross_split_gap_sec = 2.017 s` (`train=5.570, val=1.211, test=1.185`).
+| Referência / Modelo | Escalas | Split / Protocolo | Acurácia | F1 Macro | ECE |
+| :--- | :---: | :--- | :---: | :---: | :---: |
+| *Wu et al., CQG 2025* (Gated Attention) | 4 views | Benchmark O4 | `94.1% ± 2.1%` | — | — |
+| *Fernandes et al., CQG 2023* (`ConvNeXt`) | 1 view | O1/O2/O3 | `98.14%` | `96.84%` | — |
+| *Fernandes et al., CQG 2023* (`ResNet-50` FT) | 1 view | O1/O2/O3 | `98.84%` | `97.65%` | — |
+| **Nosso Baseline 1-View (`ConvNeXt-Tiny`)** | `1.0 s` | Anti-leakage `±2 s`/IFO | `96.96%` | `95.29%` | `0.0197` |
+| **Nosso 4-View (`ConvNeXt-Tiny` + EMA + TTA)** | **4 views** | Anti-leakage `±2 s`/IFO | **`97.30%`** | **`94.52%`** | **`0.0072`** |
+| **Nosso 4-View Ensemble (`ConvNeXt + ResNet50`)** | **4 views** | Anti-leakage `±2 s`/IFO | `96.88%` | `94.22%` | `0.0421` (`PR-AUC 0.9693`) |
 
-### 1. Classificação Supervisionada (`ConvNeXt-Tiny`, 18 épocas)
+> *Nota científica honesta:* comparações com artigos externos diferem em partições exatas, versões do dataset e tamanho de treino. Nossa barreira `±2.0 s`/IFO impede vazamento temporal entre splits; `ResNet-50` isolado (`90.43%` TTA) ficou abaixo do `ConvNeXt-Tiny`, mas adicionou diversidade epistêmica útil para OOD (`ensemble_epistemic_jsd AUROC = 0.7015`).
 
-| Escala | Teste `PR-AUC Macro` | Teste `F1 Macro` | Teste `Acurácia` | `ECE` (Calibrado) | Taxa de erro (alta entropia) |
+## Benchmark Cego OOD Inter-Campanha (O1/O2 → LIGO H1 O3b, n=360 × 4 views)
+
+| Método OOD (ajustado só em O1/O2) | AUROC Global (IC 95%) | PR-AUC | FPR@95 | `Fast_Scattering` | `Blip_Low_Freq` |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| Subconjunto `subset_urls` (n=867) | `0.9445` | `0.9038` | `0.9077` | `0.0436` (`T=1.6725`) | `69.2%` |
-| **HDF5 Completo (n=7.966)** | **`0.9667`** | **`0.9529`** | **`0.9696`** | **`0.0197`** (`T=1.0529`) | **`75.0%`** (vs `3.0%` global) |
+| **`hybrid_semantic_physics`** | **`0.7485` `[0.691, 0.808]`** | `0.7798` | `0.6885` | `0.8528` | `0.6545` |
+| **`calibrated_entropy`** | `0.7413` `[0.683, 0.802]` | `0.7748` | `0.6475` | `0.8219` | `0.6670` |
+| **`class_mahalanobis`** | `0.7319` `[0.678, 0.786]` | **`0.8148`** | `0.8607` | **`0.9080`** | `0.5707` |
+| **`vim`** | `0.7237` `[0.669, 0.782]` | `0.7996` | `0.8361` | `0.8863` | `0.5737` |
+| **`deep_knn`** | `0.7179` `[0.660, 0.775]` | `0.8033` | `0.7705` | `0.9010` | `0.5439` |
+| `ensemble_epistemic_jsd` | `0.7015` `[0.636, 0.765]` | `0.7374` | **`0.6230`** | `0.7653` | `0.6465` |
+| **`react_energy`** | `0.6838` `[0.616, 0.751]` | `0.7170` | `0.7459` | `0.6216` | **`0.7481`** |
+| **`cross_timescale_jsd`** *(novel)* | `0.6759` `[0.616, 0.737]` | `0.6984` | `0.7541` | `0.7039` | `0.6552` |
+| `vae_mahalanobis` (48D) | `0.5848` `[0.513, 0.659]` | `0.6184` | `0.7295` | `0.7386` | `0.4230` |
+| `vae_raw_mse` | `0.4677` `[0.393, 0.536]` | `0.5556` | `0.8115` | `0.6376` | `0.2923` |
+| `vae_morphology_error` | `0.3783` `[0.304, 0.458]` | `0.5014` | `0.8443` | `0.3885` | `0.3689` |
 
-Principais confusões residuais em `val+test` (`73 / 2.396` erros): `Low_Frequency_Lines -> Low_Frequency_Burst (6)`, `Extremely_Loud -> Koi_Fish (4)`, `Paired_Doves -> Extremely_Loud (4)`.
+### Perfis de Atenção Multi-Escala Aprendidos (em eventos inéditos de O3b)
 
-### 2. β-VAE & Ablação de Viés de Saturação (`Extremely_Loud`)
+| Subgrupo O3b | `0.5 s` | `1.0 s` | `2.0 s` | `4.0 s` | Leitura Física |
+| :--- | :---: | :---: | :---: | :---: | :--- |
+| `known_o1o2_class` | `0.278` | `0.262` | `0.240` | `0.221` | Distribuição balanceada |
+| `low_conf_ambiguous` | `0.298` | `0.243` | `0.217` | `0.241` | Leve polarização nos extremos |
+| **`unseen_Blip_Low_Frequency`** | **`0.386`** | `0.253` | `0.180` | `0.182` | Foco automático em transiente curto (`0.5 s`) |
+| **`unseen_Fast_Scattering`** | `0.186` | `0.242` | `0.272` | **`0.300`** | Rampa monotônica para sequência longa (`4.0 s`) |
 
-- **Melhor erro de reconstrução (val, época 23):** **`0.00443`** (`-33%` vs subconjunto), `KL = 0.3650`, **`32/32` unidades latentes ativas** em todas as 25 épocas.
-- **Clustering (`val+test`, n=2.396):** `47` clusters HDBSCAN, `silhouette_score = 0.5613`, separação média `14.878` (IC 95% `[13.04, 16.76]`).
-- **Ablação (`top 10%` anomalias):** o erro **normalizado por morfologia (`nMSE + erro de gradiente`)** reduziu a fração de `Extremely_Loud` de `28.7%` (MSE bruto) para **`19.6%`** (**`-31.9%` de redução relativa** em falsos positivos de brilho).
-
-### 3. Teste Cego Inter-Campanha: LIGO H1 O3b (`Zenodo 5649212`, n=360)
-
-O modelo treinado **apenas em O1/O2 (22 classes)** foi avaliado de forma cega em `360` eventos reais de **LIGO Hanford O3b**, combinando classes conhecidas (`122`), **duas classes inéditas de O3 (`Fast_Scattering`: 90; `Blip_Low_Frequency`: 90)** e eventos ambíguos de baixa confiança (`58`):
-
-| Score OOD (cego) | AUROC (Inéditas O3 vs O1/O2) | PR-AUC |
-| :--- | :---: | :---: |
-| **`classifier_entropy`** (ConvNeXt calibrado) | **`0.7026`** | **`0.7493`** |
-| **`mahalanobis`** (latente β-VAE) | **`0.5844`** | **`0.6276`** |
-| `raw_mse` | `0.4689` | `0.5633` |
-| `composite_ood` | `0.4216` | `0.5753` |
-| `morphology_error` (isolado) | `0.3489` | `0.4929` |
-
-**Leitura científica cética e conclusiva:**
-1. **`Fast_Scattering`** (nova classe de O3 ausente em O1/O2) exibiu **distância de Mahalanobis quase dobrada** no espaço latente do β-VAE (**`7.18`** vs `3.89` nas classes conhecidas, `+84.6%`) e **entropia `4.1×` maior** (`0.250` vs `0.061`).
-2. **Eventos `low_conf_ambiguous`** em O3b também tiveram **entropia `3.2×` maior** (`0.198` vs `0.061`) e Mahalanobis elevado (`4.53` vs `3.89`).
-3. **Limitação honesta do `nMSE` isolado:** quadros quase vazios (`No_Glitch` / bordas de `Extremely_Loud`) acionam o piso de variância `1e-4` em `nMSE` (`recon ≈ 10.34`), explicando por que **entropia calibrada + Mahalanobis latente** superam fortemente o erro de reconstrução por pixel na busca real por novas classes entre campanhas de observação.
-
-## Log de Experimentos e Ajustes de Pesquisa
-
-| Experimento | Sintoma Observado | Ajuste Aplicado | Resultado |
-| :--- | :--- | :--- | :--- |
-| Baseline v1 (`subset_urls`, `lr=3e-4`, sem warmup) | Colapso em predição uniforme (`F1=0.0040`) | Padronização `(x - 0.25) / 0.25`, warmup 2 épocas, `lr=1e-4`, `focal_gamma=1.0` | Teste `F1=0.9038` / `PR-AUC=0.9445` |
-| β-VAE v1 (`beta_kl=4.0`) | KL preso no piso (`0.0503`), `18/32` ativas | `beta_kl: 4.0 → 0.005`, `free_bits: 0.05 → 0.01`, warmup 8 épocas | `32/32` ativas, `val_recon=0.00666` |
-| Crop Panoptes (`800×600`) | Cortava ~4% à direita | Medição direta das bordas (`x=[102..672], y=[62..538]`) | `[0.1275, 0.1033, 0.84, 0.8967]`, `white_frac=0.0000` |
-| **Escala Full HDF5 (7.966)** | Erro CHW em `(1, 140, 170)` e viés `Extremely_Loud` | Leitor CHW + cache RAM + alinhamento de luminância HDF5↔PNG + `nMSE + Grad` | **Teste `96.96%` acc, `F1=0.9529`, `ECE=0.0197`**, `-31.9%` viés `Extremely_Loud` |
+### Ablação de Saturação (`Extremely_Loud`, `top 10%` anomalias em O1/O2)
+- MSE bruto: `30.0%` → Erro normalizado por morfologia (`nMSE + Grad`): **`18.8%`** (**`-37.5%` de redução relativa**).
+- Com o score `hybrid_semantic_physics`, **`Extremely_Loud` desapareceu completamente do top 15 anômalo** — dando lugar a um episódio real de ressonância `Violin_Mode` em `2025.3 Hz` (`1d01isGjqx`, `m0MwMniWVG`, `vInCy9H0JH`, `fFKJduOnVy`) e `None_of_the_Above` (`JXKE5PknTW`).
 
 ## Reprodução Local (WSL2 / RTX 4070 Super)
 
@@ -76,34 +80,38 @@ uv venv --python 3.12 .venv
 uv pip install --python .venv/bin/python torch torchvision --index-url https://download.pytorch.org/whl/cu128
 uv pip install --python .venv/bin/python -r requirements.txt --extra-index-url https://download.pytorch.org/whl/cu128
 
-# 1. Testes unitários e E2E sintético (14/14 passing)
+# 1. Testes unitários, OOD e E2E sintético (19/19 passing)
 .venv/bin/pytest -v tests/
 
-# 2. Pipeline completo (7.966 HDF5 + teste cego O3b)
-.venv/bin/python -m src.train --config configs/baseline_full_hdf5.yaml --epochs 18
-.venv/bin/python -m src.train --config configs/anomaly_vae_full_hdf5.yaml --epochs 25
-.venv/bin/python -m src.anomaly --vae-config configs/anomaly_vae_full_hdf5.yaml --baseline-config configs/baseline_full_hdf5.yaml --o3-probe --o3-samples 360
+# 2. Pipeline completo 4-View + Benchmark O3b (9+ métodos)
+.venv/bin/python -m src.train --config configs/multiview_convnext_full_hdf5.yaml --epochs 20
+.venv/bin/python -m src.train --config configs/multiview_resnet50_full_hdf5.yaml --epochs 20
+.venv/bin/python -m src.train --config configs/multiview_vae_full_hdf5.yaml --epochs 25
+.venv/bin/python -m src.anomaly \
+  --vae-config configs/multiview_vae_full_hdf5.yaml \
+  --baseline-configs configs/multiview_convnext_full_hdf5.yaml configs/multiview_resnet50_full_hdf5.yaml \
+  --o3-probe --o3-samples 360
 .venv/bin/python -m src.research_report \
   --results artifacts/anomaly/anomaly_results.json \
   --reports-dir reports \
-  --baseline-history artifacts/snapshots/convnext_tiny_full_hdf5/history.json \
-  --vae-history artifacts/snapshots/beta_vae_full_hdf5/history.json
+  --baseline-history artifacts/snapshots/multiview_convnext_full_hdf5/history.json \
+  --vae-history artifacts/snapshots/multiview_vae_full_hdf5/history.json
 
-# 3. Renderização offline (1080x1920 @ 60fps via NVENC)
+# 3. Renderização offline 2x2 quad-view (1080x1920 @ 60fps via NVENC)
 .venv/bin/python -m src.render \
-  --snapshots artifacts/snapshots/convnext_tiny_full_hdf5 \
-  --output artifacts/videos/gravity_spy_telemetry_full.mp4 \
-  --fps 60 --seconds-per-epoch 0.65 \
+  --snapshots artifacts/snapshots/multiview_convnext_full_hdf5 \
+  --output artifacts/videos/gravity_spy_telemetry_4view.mp4 \
+  --fps 60 --seconds-per-epoch 0.6 \
   --anomaly-embeddings artifacts/anomaly/anomaly_embeddings.npz
 ```
 
 ## Google Colab (L4 / A100) & Google Drive
 
-Abra [notebooks/colab_runner.ipynb](notebooks/colab_runner.ipynb) no Colab com runtime GPU. O notebook monta `MyDrive/gravity-spy-anomaly/`, exporta `DATA_DIR`, `ARTIFACT_DIR` e `REPORTS_DIR` e executa os mesmos scripts de `src/` sem duplicar lógica.
+Abra [notebooks/colab_runner.ipynb](notebooks/colab_runner.ipynb) no Colab com runtime GPU. O notebook monta `MyDrive/gravity-spy-anomaly/` e invoca exatamente os mesmos módulos de `src/` sem duplicar lógica.
 
 ## Rigor Científico e Security by Design
 
 - **Anti-leakage temporal:** *union-find* por `gravityspy_id` e janela `< 2.0 s` no mesmo interferômetro (`ifo`).
-- **Augmentations fisicamente plausíveis:** apenas deslocamento temporal curto (±5%), ganho, ruído gaussiano e mascaramento estreito tempo-frequência (sem rotações ou *flips*).
-- **Desacoplamento estrito:** `src/train.py` é verificado via AST para garantir zero importações de `matplotlib`, `cv2`, `render` ou `ffmpeg`.
+- **Augmentations fisicamente plausíveis:** deslocamento temporal curto (±5%), ganho, ruído gaussiano e mascaramento estreito tempo-frequência (sem rotações ou *flips*).
+- **Desacoplamento estrito:** `src/train.py` verificado via AST com zero importações de `matplotlib`, `cv2`, `render` ou `ffmpeg`.
 - **Segurança:** `yaml.safe_load`, `torch.load(..., weights_only=True)`, `np.load(..., allow_pickle=False)`, `resolve_safe_path()`, allowlist HTTPS (`zenodo.org`, `panoptes-uploads.zooniverse.org`), validação MD5 e `subprocess.Popen` sem `shell=True`.
