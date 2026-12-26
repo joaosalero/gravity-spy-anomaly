@@ -1,0 +1,58 @@
+experiment:
+  name: "convnext_tiny_baseline"
+  task: "supervised"
+  seed: 42
+
+paths:
+  data_dir: "artifacts/data"
+  artifact_dir: "artifacts"
+  reports_dir: "reports"
+
+data:
+  source: "subset_urls"
+  zenodo_record_id: 1486046
+  views: ["url2"]
+  image_size: [160, 192]
+  in_channels: 1
+  crop_box: [0.1275, 0.1033, 0.84, 0.8967]
+  max_samples_per_class: 40
+  min_samples_per_class: 10
+  val_ratio: 0.15
+  test_ratio: 0.15
+  min_time_gap_sec: 2.0
+  batch_size: 32
+  num_workers: 4
+  pin_memory: true
+  augment:
+    enabled: true
+    time_shift_max_frac: 0.05
+    gain_jitter: 0.10
+    noise_std: 0.02
+    freq_mask_width: 6
+    time_mask_width: 8
+
+model:
+  backbone: "convnext_tiny"
+  pretrained: true
+  dropout: 0.2
+  focal_gamma: 1.0
+  use_class_weights: true
+
+train:
+  epochs: 25
+  lr: 0.0001
+  weight_decay: 0.01
+  amp_dtype: "bfloat16"
+  grad_clip_norm: 1.0
+  early_stopping_patience: 8
+  snapshot_interval: 1
+  snapshot_max_samples: 256
+
+render:
+  width: 1080
+  height: 1920
+  fps: 60
+  seconds_per_epoch: 1.2
+  codec: "h264_nvenc"
+  fallback_codec: "libx264"
+  bitrate: "8M"

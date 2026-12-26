@@ -1,0 +1,44 @@
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+build/
+
+# Secrets & Environment
+.env
+.env.local
+*.pem
+*.key
+
+# Artifacts, datasets, checkpoints, and rendered media
+artifacts/
+data/
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+*.onnx
+*.h5
+*.hdf5
+*.tar.gz
+*.zip
+*.npz
+*.npy
+*.mp4
+*.avi
+*.mov
+*.mkv
+
+# Notebooks & OS
+.ipynb_checkpoints/
+.DS_Store
+Thumbs.db
+*.swp
+*.log
