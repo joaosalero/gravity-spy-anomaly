@@ -1,41 +1,41 @@
 # DISCOVERY ALERT [CANDIDATO A NOVA CLASSE / OOD]
 
-**Gerado em:** 2026-12-26 20:33 UTC | **Fonte:** `subset_urls`
+**Gerado em:** 2026-12-26 20:58 UTC | **Fonte:** `hdf5`
 
 ## 1. Evidência Estatística
 
-- Clusters candidatos: `2`
+- Clusters candidatos: `7`
 - Gatilhos extremos (`recon >= p99.5`): `0`
-- Silhouette score global: `0.4893`
-- Diferença média de score (IC 95% bootstrap): `8.710` (`[5.8527238098202155, 13.026819991916026]`)
+- Silhouette score global: `0.5613`
+- Diferença média de score (IC 95% bootstrap): `14.878` (`[13.037557768603206, 16.759695653575676]`)
 
 ## 2. Hipótese Física (Bandas de Frequência, Duração e SNR)
 
 | Parâmetro Físico | Mediana Anômalas | Mediana Base | Dif. Média | IC 95% | p-value (Mann-Whitney U) |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| `peak_frequency` | 149.41 | 121.66 | -189.27 | [-304.905, -41.348] | 9.321e-01 |
-| `duration` | 4.04 | 0.56 | 2.04 | [0.479, 3.651] | 2.080e-03 |
-| `snr` | 79.59 | 12.33 | 423.15 | [32.244, 871.699] | 1.177e-05 |
+| `peak_frequency` | 33.66 | 121.66 | -119.28 | [-190.215, -36.337] | 1.144e-11 |
+| `duration` | 2.09 | 0.69 | 2.92 | [2.155, 3.771] | 1.482e-13 |
+| `snr` | 33.57 | 14.12 | 140.26 | [15.845, 313.02] | 5.467e-07 |
 
 ## 3. Amostras Anômalas Prioritárias
 
 | `gravityspy_id` | IFO | `event_time` | Classe Original | Cluster | Score | Recon | Mahalanobis | `f_peak` (Hz) | Duração (s) |
 | :--- | :---: | :---: | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| `ujZttgwQWE` | H1 | 1127972991.27 | Extremely_Loud | 1 | 29.06 | 0.06708 | 40.49 | 183.5 | 7.312 |
-| `VXNQvmPe8a` | L1 | 1126703027.22 | Extremely_Loud | 1 | 17.32 | 0.05810 | 19.34 | 43.2 | 5.500 |
-| `baA6zUOvVe` | H1 | 1134783859.41 | None_of_the_Above | 5 | 8.71 | 0.04480 | 6.00 | 274.6 | 4.035 |
-| `5in7eQcINE` | L1 | 1135751281.05 | Low_Frequency_Burst | 1 | 8.65 | 0.02750 | 11.78 | 15.5 | 5.500 |
-| `NBko0jc5uW` | H1 | 1135073715.50 | Light_Modulation | 5 | 7.96 | 0.03450 | 7.58 | 233.3 | 2.750 |
-| `bEVrdpwTAf` | H1 | 1128538480.48 | Light_Modulation | 1 | 7.69 | 0.02501 | 10.83 | 80.7 | 0.562 |
-| `pAngnmvl0C` | H1 | 1127445827.50 | Koi_Fish | 0 | 7.42 | 0.02308 | 9.86 | 183.5 | 1.375 |
-| `VJkVXvcOt0` | H1 | 1126813938.91 | Light_Modulation | 1 | 7.15 | 0.02238 | 9.41 | 99.1 | 0.875 |
-| `UTKplzEOCN` | L1 | 1134619233.74 | Low_Frequency_Burst | 1 | 6.80 | 0.02450 | 9.07 | 13.0 | 4.250 |
-| `GxvYVcMTnJ` | H1 | 1129317903.63 | Extremely_Loud | 0 | 6.01 | 0.01522 | 9.60 | 41.9 | 7.250 |
-| `afBMU7X11H` | L1 | 1133604695.80 | Extremely_Loud | 0 | 5.37 | 0.01718 | 7.73 | 324.8 | 8.625 |
-| `cEQW2GMuXi` | H1 | 1127158580.27 | Light_Modulation | 1 | 4.70 | 0.01636 | 6.65 | 149.4 | 0.055 |
-| `7QpSpTfAS4` | H1 | 1127316940.89 | None_of_the_Above | 5 | 4.56 | 0.02641 | 2.97 | 821.5 | 0.488 |
-| `TkE6xwC6Bh` | H1 | 1135078801.48 | Wandering_Line | 5 | 4.51 | 0.02688 | 3.65 | 176.9 | 54.250 |
-| `qqqmxq6X2J` | H1 | 1130781297.29 | Extremely_Loud | 0 | 4.42 | 0.01285 | 6.36 | 262.1 | 4.094 |
+| `rvTpUssij2` | L1 | 1129312917.81 | Extremely_Loud | 0 | 26.51 | 10.35946 | 2.85 | 39.5 | 8.270 |
+| `Vf3NSmoaJx` | L1 | 1128072511.94 | Extremely_Loud | 0 | 26.46 | 10.37074 | 2.85 | 39.5 | 7.125 |
+| `nrDlpKi6Ea` | H1 | 1137071648.49 | No_Glitch | 0 | 26.41 | 10.35337 | 2.86 | 505.1 | 0.984 |
+| `MEd9mpIlWK` | L1 | 1135665507.75 | Extremely_Loud | 0 | 26.41 | 10.35315 | 2.87 | 13.9 | 9.250 |
+| `dPbcBZRzy9` | H1 | 1131613002.59 | No_Glitch | 0 | 26.39 | 10.32933 | 2.86 | 38.7 | 1.188 |
+| `j9kF1gbnPh` | L1 | 1135698609.88 | Extremely_Loud | 0 | 26.38 | 10.33863 | 2.86 | 21.1 | 9.250 |
+| `2BlP8i0u5o` | H1 | 1134929633.38 | No_Glitch | 0 | 26.37 | 10.33990 | 2.86 | 22.7 | 3.000 |
+| `SdEhuzKVOJ` | H1 | 1135391746.88 | Extremely_Loud | 0 | 26.37 | 10.33990 | 2.86 | 19.4 | 19.375 |
+| `lFRfrtTLjB` | L1 | 1131484811.88 | Extremely_Loud | 0 | 26.35 | 10.32691 | 2.85 | 20.1 | 11.875 |
+| `bPPQbLjBTe` | L1 | 1136867193.88 | Extremely_Loud | 0 | 26.34 | 10.33801 | 2.86 | 24.7 | 13.596 |
+| `GmsQ39ACch` | H1 | 1134738524.75 | Blip | 28 | 26.34 | 8.74778 | 2.96 | 211.5 | 0.375 |
+| `7tZWTQLp7U` | L1 | 1135683890.88 | Extremely_Loud | 0 | 26.34 | 10.32050 | 2.86 | 18.1 | 11.510 |
+| `lbk3VFRdoB` | H1 | 1133692856.73 | Low_Frequency_Burst | 0 | 26.33 | 10.33990 | 2.86 | 13.0 | 16.750 |
+| `scUljVvsPv` | L1 | 1132342894.38 | Extremely_Loud | 0 | 26.32 | 10.33990 | 2.86 | 18.1 | 8.500 |
+| `EVEzbxm6Wc` | H1 | 1129968108.24 | Paired_Doves | 0 | 26.32 | 10.33990 | 2.86 | 71.5 | 0.500 |
 
 ## 4. Avaliação Cética: Causas Instrumentais vs. Falsos Positivos
 

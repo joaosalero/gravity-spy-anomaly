@@ -329,3 +329,42 @@ def vae_loss(
         "per_sample_recon": per_sample_recon,
         "active_units": active_units,
     }
+
+
+def compute_morphology_recon_error(
+    recon: torch.Tensor,
+    target: torch.Tensor,
+    nmse_weight: float = 0.6,
+    grad_weight: float = 0.4,
+) -> dict[str, torch.Tensor]:
+    """Compute energy-normalized and gradient-based morphology reconstruction error.
+
+    Standard pixel MSE is dominated by overall glitch brightness / SNR (e.g.
+    ``Extremely_Loud``). Normalizing MSE by per-sample variance and adding a
+    relative spatial-gradient error isolates genuine morphological novelty.
+    """
+    recon_f = recon.float()
+    target_f = target.float()
+
+    raw_mse = F.mse_loss(recon_f, target_f, reduction="none").mean(dim=(1, 2, 3))
+    target_var = target_f.var(dim=(1, 2, 3), unbiased=False).clamp(min=1e-4)
+    nmse = raw_mse / target_var
+
+    dx_r = recon_f[:, :, :, 1:] - recon_f[:, :, :, :-1]
+    dx_t = target_f[:, :, :, 1:] - target_f[:, :, :, :-1]
+    dy_r = recon_f[:, :, 1:, :] - recon_f[:, :, :-1, :]
+    dy_t = target_f[:, :, 1:, :] - target_f[:, :, :-1, :]
+
+    grad_diff = (dx_r - dx_t).abs().mean(dim=(1, 2, 3)) + (dy_r - dy_t).abs().mean(dim=(1, 2, 3))
+    grad_norm = (dx_t.abs().mean(dim=(1, 2, 3)) + dy_t.abs().mean(dim=(1, 2, 3))).clamp(min=1e-3)
+    grad_err = grad_diff / grad_norm
+
+    w_sum = max(1e-8, float(nmse_weight) + float(grad_weight))
+    morphology_error = (float(nmse_weight) * nmse + float(grad_weight) * grad_err) / w_sum
+
+    return {
+        "raw_mse": raw_mse,
+        "nmse": nmse,
+        "grad_err": grad_err,
+        "morphology_error": morphology_error,
+    }

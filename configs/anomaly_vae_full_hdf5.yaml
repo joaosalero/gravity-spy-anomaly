@@ -1,0 +1,75 @@
+experiment:
+  name: "beta_vae_full_hdf5"
+  task: "vae"
+  seed: 42
+
+paths:
+  data_dir: "artifacts/data"
+  artifact_dir: "artifacts"
+  reports_dir: "reports"
+
+data:
+  source: "hdf5"
+  zenodo_record_id: 1486046
+  views: ["url2"]
+  image_size: [160, 192]
+  in_channels: 1
+  crop_box: [0.1275, 0.1033, 0.84, 0.8967]
+  max_samples_per_class: null
+  min_samples_per_class: 10
+  val_ratio: 0.15
+  test_ratio: 0.15
+  min_time_gap_sec: 2.0
+  batch_size: 64
+  num_workers: 4
+  pin_memory: true
+  augment:
+    enabled: true
+    time_shift_max_frac: 0.05
+    gain_jitter: 0.10
+    noise_std: 0.02
+    freq_mask_width: 6
+    time_mask_width: 8
+
+model:
+  latent_dim: 32
+  base_channels: 32
+  beta_kl: 0.005
+  beta_warmup_epochs: 8
+  free_bits: 0.01
+
+train:
+  epochs: 25
+  lr: 0.001
+  weight_decay: 0.0001
+  amp_dtype: "bfloat16"
+  grad_clip_norm: 1.0
+  early_stopping_patience: 6
+  snapshot_interval: 1
+  snapshot_max_samples: 512
+
+anomaly:
+  weights:
+    recon: 0.45
+    latent_density: 0.35
+    entropy: 0.20
+  recon_percentile_trigger: 99.5
+  entropy_threshold: 0.65
+  umap:
+    n_neighbors: 15
+    min_dist: 0.1
+    metric: "euclidean"
+  hdbscan:
+    min_cluster_size: 10
+    min_samples: 5
+  min_discovery_cluster_size: 6
+  min_discovery_silhouette: 0.35
+
+render:
+  width: 1080
+  height: 1920
+  fps: 60
+  seconds_per_epoch: 0.65
+  codec: "h264_nvenc"
+  fallback_codec: "libx264"
+  bitrate: "8M"

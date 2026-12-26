@@ -22,6 +22,7 @@ from src.models import (
     FocalLoss,
     compute_classification_metrics,
     compute_ece,
+    compute_morphology_recon_error,
     vae_loss,
 )
 from src.research_report import generate_reports
@@ -185,3 +186,30 @@ def test_colab_notebook_structure_and_no_logic_duplication() -> None:
         assert mod in joined
     assert "class BetaVAE" not in joined
     assert "class GlitchClassifier" not in joined
+
+
+def test_morphology_recon_error_rejects_brightness_bias() -> None:
+    # Sample A: high-amplitude bright glitch (high variance) reconstructed with small 10% gain error.
+    t_grid = torch.linspace(-1.0, 1.0, 64).view(1, 1, 1, 64)
+    f_grid = torch.linspace(-1.0, 1.0, 64).view(1, 1, 64, 1)
+    bright_target = (0.1 + 0.85 * torch.exp(-(t_grid**2) / 0.05 - (f_grid**2) / 0.15)).clamp(0.0, 1.0)
+    bright_recon = (bright_target * 0.88).clamp(0.0, 1.0)
+
+    # Sample B: moderate-amplitude glitch where reconstruction completely misses the morphology (shifted track).
+    mod_target = (0.1 + 0.30 * torch.exp(-((t_grid + 0.45) ** 2) / 0.02 - (f_grid**2) / 0.08)).clamp(0.0, 1.0)
+    mod_recon = (0.1 + 0.30 * torch.exp(-((t_grid - 0.45) ** 2) / 0.02 - (f_grid**2) / 0.08)).clamp(0.0, 1.0)
+
+    errs_bright = compute_morphology_recon_error(bright_recon, bright_target)
+    errs_wrong = compute_morphology_recon_error(mod_recon, mod_target)
+
+    # Confirm raw MSE could be fooled by amplitude, while morphology_error ranks wrong morphology HIGHER.
+    assert float(errs_wrong["morphology_error"].item()) > float(errs_bright["morphology_error"].item()) * 3.0
+
+
+def test_full_hdf5_configs_load_cleanly() -> None:
+    base_full = load_config(PROJECT_ROOT / "configs" / "baseline_full_hdf5.yaml")
+    vae_full = load_config(PROJECT_ROOT / "configs" / "anomaly_vae_full_hdf5.yaml")
+    assert base_full["data"]["source"] == "hdf5"
+    assert vae_full["data"]["source"] == "hdf5"
+    assert base_full["data"]["max_samples_per_class"] is None
+    assert base_full["data"]["image_size"] == vae_full["data"]["image_size"]

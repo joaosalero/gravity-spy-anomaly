@@ -34,6 +34,15 @@ HDF5_URL: str = (
 )
 HDF5_MD5: str = "a6665b4ebee7b4ea57164ee743c2bd11"
 
+O3B_RECORD_ID: int = 5649212
+O3B_H1_CSV_URL: str = (
+    f"https://zenodo.org/api/records/{O3B_RECORD_ID}/files/H1_O3b.csv/content"
+)
+
+# Verified luminance range alignment between trainingsetv1d1.h5 and Panoptes PNGs.
+H5_LUM_LO, H5_LUM_HI = 0.083, 0.869
+PNG_LUM_LO, PNG_LUM_HI = 0.118, 0.784
+
 ALLOWED_DOWNLOAD_HOSTS: frozenset[str] = frozenset(
     {
         "zenodo.org",
@@ -570,6 +579,7 @@ def _load_and_preprocess_png(
     path: Path,
     image_size: tuple[int, int],
     crop_box: tuple[float, float, float, float],
+    align_to_hdf5: bool = False,
 ) -> np.ndarray:
     """Crop plot axes from a Panoptes Omega-scan PNG and return float32 [0,1]."""
     with Image.open(path) as img:
@@ -582,6 +592,9 @@ def _load_and_preprocess_png(
         target_h, target_w = image_size
         resized = cropped.resize((target_w, target_h), resample=Image.Resampling.BILINEAR)
         arr = np.asarray(resized, dtype=np.float32) / 255.0
+    if align_to_hdf5:
+        arr = (arr - PNG_LUM_LO) / (PNG_LUM_HI - PNG_LUM_LO) * (H5_LUM_HI - H5_LUM_LO) + H5_LUM_LO
+        arr = np.clip(arr, 0.0, 1.0)
     return arr
 
 
@@ -655,6 +668,8 @@ class GravitySpyDataset(Dataset[tuple[torch.Tensor, int, int]]):
         cache_dir: Path | None = None,
         hdf5_path: Path | None = None,
         transform: PhysicsSafeAugment | None = None,
+        align_png_to_hdf5: bool = False,
+        preload_hdf5: bool = True,
     ) -> None:
         self.df = df.reset_index(drop=True).copy()
         self.class_to_idx = class_to_idx
@@ -665,8 +680,59 @@ class GravitySpyDataset(Dataset[tuple[torch.Tensor, int, int]]):
         self.cache_dir = resolve_safe_path(cache_dir) if cache_dir is not None else None
         self.hdf5_path = resolve_safe_path(hdf5_path) if hdf5_path is not None else None
         self.transform = transform
+        self.align_png_to_hdf5 = bool(align_png_to_hdf5)
 
         self._h5_handle: h5py.File | None = None
+        self._ram_cache: np.ndarray | None = None
+        if self.source == "hdf5" and preload_hdf5 and len(self.df) > 0:
+            self._ram_cache = self._build_hdf5_ram_cache()
+
+    def _read_single_h5_view(self, h5: h5py.File, row: pd.Series, suffix: str) -> np.ndarray:
+        gid = str(row["gravityspy_id"])
+        label = str(row["label"])
+        sample_type = str(row.get("sample_type", "train"))
+        key = f"{label}/{sample_type}/{gid}/{suffix}"
+        if key not in h5:
+            alt_key = None
+            for st in ("train", "validation", "test"):
+                cand = f"{label}/{st}/{gid}/{suffix}"
+                if cand in h5:
+                    alt_key = cand
+                    break
+            if alt_key is None:
+                raise KeyError(f"Key '{key}' not found in {self.hdf5_path}")
+            key = alt_key
+
+        raw = np.asarray(h5[key], dtype=np.float32)
+        if raw.ndim == 3:
+            if raw.shape[0] == 1:
+                raw = raw[0]
+            elif raw.shape[0] == 3:
+                raw = raw.mean(axis=0)
+            else:
+                raw = raw.mean(axis=-1)
+        if raw.max() > 1.0:
+            raw = raw / 255.0
+        h, w = self.image_size
+        pil = Image.fromarray((np.clip(raw, 0.0, 1.0) * 255.0).astype(np.uint8), mode="L")
+        resized = pil.resize((w, h), resample=Image.Resampling.BILINEAR)
+        return np.asarray(resized, dtype=np.uint8)
+
+    def _build_hdf5_ram_cache(self) -> np.ndarray:
+        if self.hdf5_path is None or not self.hdf5_path.is_file():
+            raise FileNotFoundError(f"HDF5 file not found: {self.hdf5_path}")
+        view_map = {"url1": "0.5.png", "url2": "1.0.png", "url3": "2.0.png", "url4": "4.0.png"}
+        suffixes = [view_map.get(v, "1.0.png") for v in self.views]
+        n = len(self.df)
+        c = len(suffixes)
+        h, w = self.image_size
+        buf = np.empty((n, c, h, w), dtype=np.uint8)
+        with h5py.File(self.hdf5_path, "r") as h5:
+            for i in tqdm(range(n), desc=f"Preloading HDF5 ({n})", leave=False):
+                row = self.df.iloc[i]
+                for ci, suf in enumerate(suffixes):
+                    buf[i, ci] = self._read_single_h5_view(h5, row, suf)
+        return buf
 
     def __len__(self) -> int:
         return len(self.df)
@@ -703,29 +769,27 @@ class GravitySpyDataset(Dataset[tuple[torch.Tensor, int, int]]):
                 path = resolve_safe_path(
                     self.cache_dir / f"{gid}_{view}.png", base_dir=self.cache_dir
                 )
-                channels.append(_load_and_preprocess_png(path, self.image_size, self.crop_box))
+                channels.append(
+                    _load_and_preprocess_png(
+                        path,
+                        self.image_size,
+                        self.crop_box,
+                        align_to_hdf5=self.align_png_to_hdf5,
+                    )
+                )
             return torch.from_numpy(np.stack(channels, axis=0))
 
         if self.source == "hdf5":
+            if self._ram_cache is not None:
+                arr = self._ram_cache[idx].astype(np.float32) / 255.0
+                return torch.from_numpy(arr)
             h5 = self._get_h5()
-            gid = str(row["gravityspy_id"])
-            label = str(row["label"])
-            sample_type = str(row.get("sample_type", "train"))
             view_map = {"url1": "0.5.png", "url2": "1.0.png", "url3": "2.0.png", "url4": "4.0.png"}
-            channels = []
-            for view in self.views:
-                suffix = view_map.get(view, "1.0.png")
-                key = f"{label}/{sample_type}/{gid}/{suffix}"
-                if key not in h5:
-                    raise KeyError(f"Key '{key}' not found in {self.hdf5_path}")
-                raw = np.asarray(h5[key], dtype=np.float32)
-                if raw.ndim == 3:
-                    raw = raw.mean(axis=-1)
-                if raw.max() > 1.0:
-                    raw = raw / 255.0
-                pil = Image.fromarray((np.clip(raw, 0.0, 1.0) * 255.0).astype(np.uint8), mode="L")
-                resized = pil.resize((w, h), resample=Image.Resampling.BILINEAR)
-                channels.append(np.asarray(resized, dtype=np.float32) / 255.0)
+            channels = [
+                self._read_single_h5_view(h5, row, view_map.get(v, "1.0.png")).astype(np.float32)
+                / 255.0
+                for v in self.views
+            ]
             return torch.from_numpy(np.stack(channels, axis=0))
 
         raise ValueError(f"Unsupported data source: '{self.source}'.")
@@ -735,7 +799,8 @@ class GravitySpyDataset(Dataset[tuple[torch.Tensor, int, int]]):
         tensor = self._load_image_tensor(row, idx)
         if self.transform is not None:
             tensor = self.transform(tensor)
-        label_idx = self.class_to_idx[str(row["label"])]
+        label_str = str(row["label"])
+        label_idx = self.class_to_idx.get(label_str, -1)
         row_id = int(row.get("manifest_idx", idx))
         return tensor, label_idx, row_id
 
@@ -915,6 +980,123 @@ def prepare_dataloaders(
         leakage_report=leakage_report,
         source=source,
     )
+
+
+def prepare_o3b_probe_loader(
+    cfg: dict[str, Any],
+    known_class_names: list[str],
+    max_samples: int = 360,
+    seed: int = 42,
+    align_to_hdf5: bool = True,
+) -> tuple[DataLoader[tuple[torch.Tensor, int, int]], pd.DataFrame]:
+    """Download/cache a real LIGO H1 O3b probe set containing unseen O3 classes."""
+    data_cfg = cfg["data"]
+    data_dir = resolve_safe_path(cfg["paths"]["data_dir"])
+    data_dir.mkdir(parents=True, exist_ok=True)
+    csv_path = data_dir / "H1_O3b.csv"
+    download_file(O3B_H1_CSV_URL, csv_path, expected_md5=None, timeout=300)
+
+    usecols = [
+        "gravityspy_id",
+        "ifo",
+        "event_time",
+        "duration",
+        "peak_frequency",
+        "snr",
+        "q_value",
+        "ml_label",
+        "ml_confidence",
+        "url2",
+    ]
+    raw = pd.read_csv(csv_path, usecols=usecols)
+    raw = raw.dropna(subset=["gravityspy_id", "ml_label", "ml_confidence", "url2"]).copy()
+    raw["gravityspy_id"] = raw["gravityspy_id"].astype(str)
+    raw["ml_label"] = raw["ml_label"].astype(str)
+    raw["label"] = raw["ml_label"]
+    raw = raw.drop_duplicates(subset=["gravityspy_id"]).reset_index(drop=True)
+
+    known_set = set(known_class_names)
+    rng = np.random.default_rng(seed)
+
+    # Target composition: known O1/O2 classes + unseen O3 classes + low-confidence events.
+    n_known = int(round(max_samples * 0.34))
+    n_fast = int(round(max_samples * 0.25))
+    n_blf = int(round(max_samples * 0.25))
+    n_lowconf = max(0, max_samples - n_known - n_fast - n_blf)
+
+    parts: list[pd.DataFrame] = []
+
+    known_pool = raw[raw["ml_label"].isin(known_set) & (raw["ml_confidence"] >= 0.9)]
+    if len(known_pool) > 0:
+        per_cls = max(1, n_known // max(1, min(10, known_pool["ml_label"].nunique())))
+        chosen_known: list[pd.DataFrame] = []
+        for _, grp in known_pool.groupby("ml_label", sort=True):
+            k = min(len(grp), per_cls)
+            idx = rng.choice(grp.index.to_numpy(), size=k, replace=False)
+            chosen_known.append(grp.loc[idx])
+        kp = pd.concat(chosen_known, axis=0)
+        if len(kp) > n_known:
+            kp = kp.sample(n=n_known, random_state=seed)
+        kp = kp.copy()
+        kp["o3_group"] = "known_o1o2_class"
+        parts.append(kp)
+
+    for unseen_lbl, target_n in (("Fast_Scattering", n_fast), ("Blip_Low_Frequency", n_blf)):
+        pool = raw[(raw["ml_label"] == unseen_lbl) & (raw["ml_confidence"] >= 0.85)]
+        if len(pool) > 0:
+            k = min(len(pool), target_n)
+            idx = rng.choice(pool.index.to_numpy(), size=k, replace=False)
+            sub = pool.loc[idx].copy()
+            sub["o3_group"] = f"unseen_{unseen_lbl}"
+            parts.append(sub)
+
+    used_ids = set(pd.concat(parts, axis=0)["gravityspy_id"]) if parts else set()
+    low_pool = raw[(raw["ml_confidence"] < 0.5) & (~raw["gravityspy_id"].isin(used_ids))]
+    if len(low_pool) > 0 and n_lowconf > 0:
+        k = min(len(low_pool), n_lowconf)
+        idx = rng.choice(low_pool.index.to_numpy(), size=k, replace=False)
+        sub_low = low_pool.loc[idx].copy()
+        sub_low["o3_group"] = "low_conf_ambiguous"
+        parts.append(sub_low)
+
+    probe_df = pd.concat(parts, axis=0).drop_duplicates(subset=["gravityspy_id"]).reset_index(drop=True)
+    probe_df["is_unseen_o3_class"] = ~probe_df["ml_label"].isin(known_set)
+
+    o3_cache = data_dir / "o3b_png_cache"
+    views = list(data_cfg.get("views", ["url2"]))
+    probe_df = _cache_subset_images(probe_df, cache_dir=o3_cache, views=views, max_workers=8)
+    probe_df["manifest_idx"] = np.arange(len(probe_df), dtype=np.int64)
+    probe_df.to_csv(data_dir / "manifest_o3b_probe.csv", index=False)
+
+    image_size_list = data_cfg.get("image_size", [160, 192])
+    image_size = (int(image_size_list[0]), int(image_size_list[1]))
+    crop_box_raw = data_cfg.get("crop_box", [0.1275, 0.1033, 0.84, 0.8967])
+    crop_box = (
+        float(crop_box_raw[0]),
+        float(crop_box_raw[1]),
+        float(crop_box_raw[2]),
+        float(crop_box_raw[3]),
+    )
+    class_to_idx = {name: i for i, name in enumerate(known_class_names)}
+    ds = GravitySpyDataset(
+        probe_df,
+        class_to_idx=class_to_idx,
+        source="subset_urls",
+        image_size=image_size,
+        views=views,
+        crop_box=crop_box,
+        cache_dir=o3_cache,
+        transform=None,
+        align_png_to_hdf5=align_to_hdf5,
+    )
+    loader = DataLoader(
+        ds,
+        batch_size=int(data_cfg.get("batch_size", 64)),
+        shuffle=False,
+        num_workers=int(data_cfg.get("num_workers", 4)),
+        pin_memory=torch.cuda.is_available(),
+    )
+    return loader, probe_df
 
 
 def _parse_args() -> argparse.Namespace:

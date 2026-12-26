@@ -112,6 +112,7 @@ def generate_reports(
             "## 4. Detecção de Anomalias & Clustering (UMAP + HDBSCAN)",
             "",
             f"- Amostras avaliadas (val + test): `{res.get('num_evaluated')}`",
+            f"- Modo de erro de reconstrução: `{res.get('score_mode', 'raw_mse')}`",
             f"- Clusters encontrados: `{res.get('num_clusters')}` | Pontos de ruído (`-1`): `{res.get('num_noise_points')}`",
             f"- Silhouette score global: `{_fmt_float(res.get('silhouette_score'))}`",
             f"- Limiar de reconstrução (`p{res.get('recon_percentile_trigger')}`): `{_fmt_float(res.get('recon_cutoff'), 6)}`",
@@ -122,11 +123,80 @@ def generate_reports(
         ]
     )
 
-    err = res.get("error_analysis", {})
-    if err.get("classifier_loaded"):
+    abl = res.get("ablation_extremely_loud")
+    if isinstance(abl, dict):
         lines.extend(
             [
-                "## 5. Análise de Erro do Classificador",
+                "### Ablação: MSE Bruto vs. Erro Normalizado por Morfologia",
+                "",
+                "| Métrica (`top 10%` anomalias) | Taxa Base | MSE Bruto | Morfologia (nMSE + Grad) | Redução Relativa |",
+                "| :--- | :---: | :---: | :---: | :---: |",
+                f"| Fração `{abl.get('target_class')}` | {_fmt_float(abl.get('base_rate'), 3)} | "
+                f"{_fmt_float(abl.get('raw_mse_fraction'), 3)} | {_fmt_float(abl.get('morphology_fraction'), 3)} | "
+                f"{_fmt_float(abl.get('relative_reduction_pct'), 1)}% |",
+                "",
+            ]
+        )
+
+    o3b = res.get("o3b_analysis")
+    if isinstance(o3b, dict):
+        lines.extend(
+            [
+                "## 5. Teste Cego Inter-Campanha: LIGO H1 O3b (`Zenodo 5649212`)",
+                "",
+                f"- Amostras O3b avaliadas: `{o3b.get('num_evaluated')}` | Alinhamento de luminância HDF5↔PNG: `{o3b.get('align_to_hdf5')}`",
+                f"- Clusters HDBSCAN em O3b: `{o3b.get('num_clusters')}` | Silhouette: `{_fmt_float(o3b.get('silhouette_score'))}`",
+                "",
+                "### Controle Positivo: Detecção de Classes Inéditas de O3 (`Fast_Scattering` & `Blip_Low_Frequency` vs. Classes O1/O2)",
+                "",
+                "| Score OOD (não supervisionado / cego) | AUROC | PR-AUC |",
+                "| :--- | :---: | :---: |",
+            ]
+        )
+        for sname, sm in o3b.get("positive_control_novelty_metrics", {}).items():
+            lines.append(f"| `{sname}` | {_fmt_float(sm.get('auroc'))} | {_fmt_float(sm.get('pr_auc'))} |")
+
+        lines.extend(
+            [
+                "",
+                "### Resumo por Subgrupo O3b",
+                "",
+                "| Subgrupo O3b | N | Score Médio | Morfologia (med) | Mahalanobis (med) | Entropia (med) | SNR (med) | `f_peak` (Hz) | `Q` |",
+                "| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
+            ]
+        )
+        for gname, gs in o3b.get("group_summary", {}).items():
+            lines.append(
+                f"| `{gname}` | {gs.get('count')} | {_fmt_float(gs.get('mean_composite_score'), 2)} | "
+                f"{_fmt_float(gs.get('median_morphology_error'), 3)} | {_fmt_float(gs.get('median_mahalanobis'), 2)} | "
+                f"{_fmt_float(gs.get('median_entropy'), 3)} | {_fmt_float(gs.get('mean_snr'), 1)} | "
+                f"{_fmt_float(gs.get('mean_peak_freq'), 1)} | {_fmt_float(gs.get('mean_q_value'), 1)} |"
+            )
+
+        lines.extend(
+            [
+                "",
+                "### Top Candidatos Anômalos em O3b (para inspeção no Gravity Spy Talk)",
+                "",
+                "| `gravityspy_id` | Grupo O3b | `ml_label` (Catálogo O3b) | Conf. | Score | Morfologia | Mahalanobis | Entropia | `f_peak` (Hz) | Duração (s) |",
+                "| :--- | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
+            ]
+        )
+        for s in o3b.get("top_anomalous_o3b", [])[:12]:
+            lines.append(
+                f"| `{s['gravityspy_id']}` | `{s['o3_group']}` | `{s['ml_label']}` | "
+                f"{_fmt_float(s.get('ml_confidence'), 2)} | {_fmt_float(s.get('composite_score'), 2)} | "
+                f"{_fmt_float(s.get('morphology_error'), 3)} | {_fmt_float(s.get('mahalanobis'), 2)} | "
+                f"{_fmt_float(s.get('entropy'), 3)} | {_fmt_float(s.get('peak_frequency'), 1)} | {_fmt_float(s.get('duration'), 3)} |"
+            )
+        lines.append("")
+
+    err = res.get("error_analysis", {})
+    if err.get("classifier_loaded"):
+        sec_num = 6 if isinstance(o3b, dict) else 5
+        lines.extend(
+            [
+                f"## {sec_num}. Análise de Erro do Classificador",
                 "",
                 f"- Erros no conjunto avaliado: `{err.get('num_errors')}` (taxa: `{_fmt_float(err.get('error_rate'), 3)}`)",
                 f"- Taxa de erro em alta entropia: `{_fmt_float(err.get('high_entropy_error_rate'), 3)}`",
